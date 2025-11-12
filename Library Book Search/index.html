@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Library Book Search • HTMX (Single Page)</title>
+  <!-- Tailwind (CDN build for demo) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- htmx + extensions -->
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <script src="https://unpkg.com/hyperscript.org@0.9.12"></script>
+  <script src="https://unpkg.com/htmx.org@1.9.12/dist/ext/json-enc.js"></script>
+  <style>
+    /* small niceties */
+    .btn { @apply inline-flex items-center gap-2 px-4 py-2 rounded-2xl shadow-sm border border-slate-300 bg-white hover:bg-slate-50 active:scale-[.99]; }
+    .btn.primary { @apply bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-500; }
+    .chip { @apply px-2 py-1 text-xs rounded-full bg-slate-100 border border-slate-200; }
+    .card { @apply rounded-3xl border border-slate-200 shadow-sm bg-white; }
+    .input { @apply w-full rounded-2xl border border-slate-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500; }
+    .select { @apply rounded-2xl border border-slate-300 px-3 py-2 bg-white; }
+    .link { @apply text-indigo-600 hover:text-indigo-500 underline underline-offset-2; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <header class="sticky top-0 z-10 backdrop-blur supports-backdrop-blur:bg-white/60 bg-white/80 border-b border-slate-200">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
+      <h1 class="text-2xl font-semibold">📚 Library Search</h1>
+      <a href="https://htmx.org" class="chip" target="_blank" rel="noreferrer">Built with HTMX</a>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 grid gap-6">
+    <!-- Search + Filters Bar -->
+    <section class="card p-4">
+      <form id="controls" class="grid md:grid-cols-5 gap-3 items-end"
+            hx-get="/api/books" hx-target="#results" hx-push-url="true" hx-trigger="submit, keyup changed delay:250ms from:#q" hx-include="#controls" hx-indicator="#spinner">
+        <div class="md:col-span-2">
+          <label class="block text-sm mb-1" for="q">Search</label>
+          <input id="q" name="q" class="input" placeholder="Title, author, ISBN, keyword" />
+        </div>
+        <div>
+          <label class="block text-sm mb-1" for="genre">Genre</label>
+          <select id="genre" name="genre" class="select">
+            <option value="">Any</option>
+            <option>Fantasy</option>
+            <option>Science Fiction</option>
+            <option>Mystery</option>
+            <option>Nonfiction</option>
+            <option>Historical</option>
+            <option>Romance</option>
+            <option>Horror</option>
+            <option>Young Adult</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm mb-1" for="sort">Sort by</label>
+          <select id="sort" name="sort" class="select">
+            <option value="relevance">Relevance</option>
+            <option value="title">Title (A→Z)</option>
+            <option value="author">Author (A→Z)</option>
+            <option value="year_desc">Year (new→old)</option>
+            <option value="year_asc">Year (old→new)</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-3">
+          <label class="inline-flex items-center gap-2"><input class="accent-indigo-600" type="checkbox" name="available" value="1"/> <span>In stock</span></label>
+          <button class="btn primary ml-auto" type="submit">Search</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Status / applied filters -->
+    <section class="flex items-center gap-3">
+      <div id="spinner" class="htmx-indicator chip">Searching…</div>
+      <div id="applied" class="text-sm"></div>
+    </section>
+
+    <!-- Results Table -->
+    <section class="card overflow-hidden">
+      <div class="border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+        <div class="font-medium">Results</div>
+        <div class="text-sm text-slate-500" id="count"></div>
+      </div>
+      <div id="results" class="overflow-x-auto">
+        <!-- on load, show featured -->
+        <div class="p-6 text-center text-slate-500" hx-get="/api/books" hx-trigger="load" hx-target="#results" hx-swap="innerHTML" hx-include="#controls"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Book Details Modal -->
+  <dialog id="modal" class="backdrop:bg-black/40 rounded-2xl w-full max-w-2xl p-0"> </dialog>
+
+  <footer class="max-w-6xl mx-auto px-4 py-8 text-center text-sm text-slate-500">
+    Demo data only. Single-file app using Service Worker as a tiny API.
+  </footer>
+
+  <script>
+    // ---- Register Service Worker that pretends to be our API ----
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register(new URL('./sw.js', location.href)).catch(console.error);
+      });
+    }
+  </script>
+
+  <!-- Inline Service Worker as a Blob so this works from a single file -->
+  <script>
+    // Create a blob URL so we can register a SW without a separate file
+    const swCode = `
+self.addEventListener('install', (e) => self.skipWaiting());
+self.addEventListener('activate', (e) => self.clients.claim());
+
+// --- Demo dataset ---
+const BOOKS = [
+  { id: '1', title: 'The Silent Patient', author: 'Alex Michaelides', year: 2019, genre: 'Mystery', isbn: '9781250301697', available: true, summary: 'A shocking psychological thriller with a twist.', cover: 'https://covers.openlibrary.org/b/isbn/9781250301697-L.jpg' },
+  { id: '2', title: 'Project Hail Mary', author: 'Andy Weir', year: 2021, genre: 'Science Fiction', isbn: '9780593135204', available: true, summary: 'A lone astronaut must save Earth from disaster.', cover: 'https://covers.openlibrary.org/b/isbn/9780593135204-L.jpg' },
+  { id: '3', title: 'The Night Circus', author: 'Erin Morgenstern', year: 2011, genre: 'Fantasy', isbn: '9780385534635', available: false, summary: 'A phantasmagorical fairytale of a mysterious circus.', cover: 'https://covers.openlibrary.org/b/isbn/9780385534635-L.jpg' },
+  { id: '4', title: 'Educated', author: 'Tara Westover', year: 2018, genre: 'Nonfiction', isbn: '9780399590504', available: true, summary: 'A memoir about a woman who leaves her survivalist family.', cover: 'https://covers.openlibrary.org/b/isbn/9780399590504-L.jpg' },
+  { id: '5', title: 'The Song of Achilles', author: 'Madeline Miller', year: 2011, genre: 'Historical', isbn: '9780062060617', available: true, summary: 'A retelling of the Iliad through Patroclus.', cover: 'https://covers.openlibrary.org/b/isbn/9780062060617-L.jpg' },
+  { id: '6', title: 'The Martian', author: 'Andy Weir', year: 2014, genre: 'Science Fiction', isbn: '9780804139021', available: false, summary: 'Stranded on Mars, an astronaut must survive.', cover: 'https://covers.openlibrary.org/b/isbn/9780804139021-L.jpg' },
+  { id: '7', title: 'Circe', author: 'Madeline Miller', year: 2018, genre: 'Fantasy', isbn: '9780316556347', available: true, summary: 'The myth of Circe reimagined.', cover: 'https://covers.openlibrary.org/b/isbn/9780316556347-L.jpg' },
+  { id: '8', title: 'The Guest List', author: 'Lucy Foley', year: 2020, genre: 'Mystery', isbn: '9780062868930', available: true, summary: 'A wedding celebration turns dark and deadly.', cover: 'https://covers.openlibrary.org/b/isbn/9780062868930-L.jpg' },
+  { id: '9', title: 'The Body Keeps the Score', author: 'Bessel van der Kolk', year: 2014, genre: 'Nonfiction', isbn: '9780670785933', available: false, summary: 'Brain, mind, and body in the healing of trauma.', cover: 'https://covers.openlibrary.org/b/isbn/9780670785933-L.jpg' },
+  { id: '10', title: 'Dune', author: 'Frank Herbert', year: 1965, genre: 'Science Fiction', isbn: '9780441013593', available: true, summary: 'Epic science fiction saga on Arrakis.', cover: 'https://covers.openlibrary.org/b/isbn/9780441013593-L.jpg' },
+  { id: '11', title: 'The Seven Husbands of Evelyn Hugo', author: 'Taylor Jenkins Reid', year: 2017, genre: 'Romance', isbn: '9781501161933', available: true, summary: 'An aging icon reveals her scandalous life.', cover: 'https://covers.openlibrary.org/b/isbn/9781501161933-L.jpg' },
+  { id: '12', title: 'Mexican Gothic', author: 'Silvia Moreno-Garcia', year: 2020, genre: 'Horror', isbn: '9780525620785', available: true, summary: 'A glamorous socialite faces horrors in a decaying mansion.', cover: 'https://covers.openlibrary.org/b/isbn/9780525620785-L.jpg' },
+  { id: '13', title: 'The Hate U Give', author: 'Angie Thomas', year: 2017, genre: 'Young Adult', isbn: '9780062498533', available: false, summary: 'A teen finds her voice after witnessing tragedy.', cover: 'https://covers.openlibrary.org/b/isbn/9780062498533-L.jpg' }
+];
+
+function html(strings, ...vals){ return String.raw({raw: strings}, ...vals); }
+function esc(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
+
+function matches(book, q, genre, available){
+  if (genre && book.genre !== genre) return false;
+  if (available && !book.available) return false;
+  if (!q) return true;
+  const needle = q.toLowerCase();
+  return [book.title, book.author, book.isbn, book.summary].some(v => String(v).toLowerCase().includes(needle));
+}
+
+function sortBooks(arr, sort){
+  const byTitle = (a,b)=>a.title.localeCompare(b.title);
+  const byAuthor=(a,b)=>a.author.localeCompare(b.author);
+  const byYearAsc=(a,b)=>a.year-b.year;
+  const byYearDesc=(a,b)=>b.year-a.year;
+  switch(sort){
+    case 'title': return arr.sort(byTitle);
+    case 'author': return arr.sort(byAuthor);
+    case 'year_asc': return arr.sort(byYearAsc);
+    case 'year_desc': return arr.sort(byYearDesc);
+    default: return arr; // relevance = leave natural scoring order
+  }
+}
+
+function renderRows(list){
+  return list.map(b=>html`<tr class="border-b last:border-0">
+    <td class="p-3">
+      <div class="flex gap-3 items-center">
+        <img src="${esc(b.cover)}" class="w-12 h-16 object-cover rounded-md border" alt="${esc(b.title)} cover"/>
+        <div>
+          <div class="font-medium">${esc(b.title)}</div>
+          <div class="text-xs text-slate-500">${esc(b.author)} • ${b.year} • ${esc(b.genre)}</div>
+          <div class="text-xs text-slate-400">ISBN ${esc(b.isbn)}</div>
+        </div>
+      </div>
+    </td>
+    <td class="p-3">
+      <span class="chip ${b.available? 'bg-emerald-50 border-emerald-200 text-emerald-700':'bg-amber-50 border-amber-200 text-amber-700'}">${b.available? 'Available':'Checked out'}</span>
+    </td>
+    <td class="p-3 text-right">
+      <button class="btn" hx-get="/api/book/${b.id}" hx-target="#modal" hx-swap="innerHTML show:top" _="on htmx:afterOnLoad call #modal.showModal()">Details</button>
+    </td>
+  </tr>`).join('');
+}
+
+function renderTableBody(pageItems){
+  return html`<table class="min-w-full">
+    <thead class="bg-slate-50 border-b text-left">
+      <tr>
+        <th class="p-3">Book</th>
+        <th class="p-3">Status</th>
+        <th class="p-3 text-right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>${renderRows(pageItems)}</tbody>
+  </table>`;
+}
+
+function paramsFrom(url){
+  const u = new URL(url);
+  const q = u.searchParams.get('q') || '';
+  const genre = u.searchParams.get('genre') || '';
+  const sort = u.searchParams.get('sort') || 'relevance';
+  const available = u.searchParams.get('available') === '1';
+  const page = Math.max(1, parseInt(u.searchParams.get('page')||'1',10));
+  const per = Math.max(1, Math.min(10, parseInt(u.searchParams.get('per')||'8',10)));
+  return { q, genre, sort, available, page, per };
+}
+
+function renderPagination(page, pages, total, q){
+  if (pages <= 1) return '';
+  const mk = (p, label=String(p), extra='') => html`<button ${p===page? 'disabled':''} class="btn ${p===page? '':''}"
+    hx-get="/api/books?page=${p}" hx-include="#controls" hx-push-url="true" ${extra}>${label}</button>`;
+  return html`<div class="flex items-center justify-between px-4 py-3 border-t">
+    <div class="text-sm text-slate-500">${total} book${total===1?'':'s'} found</div>
+    <div class="flex gap-2">${mk(Math.max(1,page-1),'Prev')}${Array.from({length:pages},(_,i)=>mk(i+1)).join('')}${mk(Math.min(pages,page+1),'Next')}</div>
+  </div>`;
+}
+
+function renderApplied({q, genre, available, sort}, total){
+  const chips = [];
+  if (q) chips.push(`<span class="chip">Query: \"${esc(q)}\"</span>`);
+  if (genre) chips.push(`<span class="chip">Genre: ${esc(genre)}</span>`);
+  if (available) chips.push(`<span class="chip">In stock</span>`);
+  if (sort && sort!=='relevance') chips.push(`<span class="chip">Sort: ${esc(sort)}</span>`);
+  return chips.join(' ') + (chips.length? ` <span class="text-slate-400">•</span> <span>${total} result${total===1?'':'s'}</span>` : '');
+}
+
+async function handleBooks(url){
+  const { q, genre, sort, available, page, per } = paramsFrom(url);
+  let res = BOOKS.filter(b => matches(b, q, genre, available));
+  const total = res.length;
+  res = sortBooks(res, sort);
+  const pages = Math.max(1, Math.ceil(res.length / per));
+  const start = (page - 1) * per;
+  const pageItems = res.slice(start, start + per);
+
+  const body = renderTableBody(pageItems) + renderPagination(page, pages, total);
+  const applied = renderApplied({q, genre, available, sort}, total);
+
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'HX-Trigger': JSON.stringify({
+        updateMeta: { count: total, applied }
+      })
+    }
+  });
+}
+
+async function handleBookDetail(id){
+  const b = BOOKS.find(x=>x.id===id);
+  if (!b) return new Response('<div class="p-6">Not found</div>', {headers:{'Content-Type':'text/html'}});
+  const htmlDetail = html`<form method="dialog" class="card">
+    <div class="p-4 border-b flex items-start gap-3">
+      <img src="${esc(b.cover)}" class="w-14 h-20 object-cover rounded-md border" alt="${esc(b.title)} cover"/>
+      <div>
+        <div class="text-xl font-semibold">${esc(b.title)}</div>
+        <div class="text-slate-500">${esc(b.author)} • ${b.year} • ${esc(b.genre)}</div>
+        <div class="text-xs text-slate-400">ISBN ${esc(b.isbn)}</div>
+      </div>
+      <button class="ml-auto btn" value="cancel" _="on click call closest('dialog').close()">✕</button>
+    </div>
+    <div class="p-4 grid gap-4">
+      <p class="text-slate-700">${esc(b.summary)}</p>
+      <div class="flex items-center gap-2">
+        <span class="chip ${b.available? 'bg-emerald-50 border-emerald-200 text-emerald-700':'bg-amber-50 border-amber-200 text-amber-700'}">${b.available? 'Available':'Checked out'}</span>
+        ${b.available? '<button class="btn primary">Place Hold</button>': '<button class="btn" disabled>Join Waitlist</button>'}
+      </div>
+    </div>
+  </form>`;
+  return new Response(htmlDetail, { headers: {'Content-Type':'text/html; charset=utf-8'} });
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (url.pathname === '/api/books') {
+    event.respondWith(handleBooks(request.url));
+  } else if (url.pathname.startsWith('/api/book/')) {
+    const id = url.pathname.split('/').pop();
+    event.respondWith(handleBookDetail(id));
+  }
+});
+`;
+
+    const blob = new Blob([swCode], { type: 'text/javascript' });
+    const swUrl = URL.createObjectURL(blob);
+    // Patch registration to use blob URL
+    const origRegister = navigator.serviceWorker && navigator.serviceWorker.register;
+    if (origRegister) {
+      navigator.serviceWorker.register = (scriptURL, opts) => origRegister.call(navigator.serviceWorker, swUrl, opts);
+    }
+  </script>
+
+  <!-- htmx listener to reflect meta info (count, applied filters) -->
+  <script>
+    document.body.addEventListener('htmx:afterRequest', (e) => {
+      const trig = e.detail.xhr.getResponseHeader('HX-Trigger');
+      if (!trig) return;
+      try {
+        const data = JSON.parse(trig);
+        if (data.updateMeta) {
+          const { count, applied } = data.updateMeta;
+          document.querySelector('#count').textContent = `${count} result${count===1?'':'s'}`;
+          document.querySelector('#applied').innerHTML = applied;
+        }
+      } catch {}
+    });
+  </script>
+</body>
+</html>
